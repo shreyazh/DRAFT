@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DRAFT — Screenplay Editor</title>
+<link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=DM+Mono:wght@400;500&family=Bebas+Neue&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/docx/8.5.0/docx.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #f5f4f0;
+    --page: #ffffff;
+    --ink: #0e0e0e;
+    --ink-mid: #555;
+    --ink-faint: #aaa;
+    --rule: #d8d5cc;
+    --accent: #0e0e0e;
+    --accent-inv: #ffffff;
+    --sidebar-w: 220px;
+    --page-w: 740px;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  /* LAYOUT */
+  .shell {
+    display: grid;
+    grid-template-columns: var(--sidebar-w) 1fr;
+    grid-template-rows: 48px 1fr;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* TOPBAR */
+  .topbar {
+    grid-column: 1 / -1;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    gap: 24px;
+    background: var(--bg);
+    position: relative;
+    z-index: 10;
+  }
+
+  .logo {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 22px;
+    letter-spacing: 0.12em;
+    color: var(--ink);
+    flex-shrink: 0;
+  }
+
+  .title-input {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid transparent;
+    font-family: 'DM Mono', monospace;
+    font-size: 13px;
+    color: var(--ink);
+    width: 260px;
+    padding: 2px 4px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .title-input:focus { border-bottom-color: var(--rule); }
+  .title-input::placeholder { color: var(--ink-faint); }
+
+  .topbar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 6px 14px;
+    border: 1px solid var(--rule);
+    background: transparent;
+    color: var(--ink-mid);
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--ink); color: var(--accent-inv); border-color: var(--ink); }
+
+  .btn-primary {
+    background: var(--ink);
+    color: var(--accent-inv);
+    border-color: var(--ink);
+  }
+  .btn-primary:hover { background: #333; border-color: #333; }
+
+  /* SIDEBAR */
+  .sidebar {
+    border-right: 1px solid var(--rule);
+    background: var(--bg);
+    overflow-y: auto;
+    padding: 24px 0;
+  }
+
+  .sidebar-section {
+    padding: 0 20px 20px;
+  }
+
+  .sidebar-label {
+    font-size: 9px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .element-btn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: none;
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    color: var(--ink-mid);
+    padding: 5px 8px;
+    cursor: pointer;
+    letter-spacing: 0.04em;
+    transition: background 0.1s, color 0.1s;
+    margin-bottom: 1px;
+  }
+  .element-btn:hover { background: var(--rule); color: var(--ink); }
+  .element-btn .shortcut {
+    float: right;
+    color: var(--ink-faint);
+    font-size: 10px;
+  }
+
+  .stats {
+    padding: 20px;
+    border-top: 1px solid var(--rule);
+    margin-top: auto;
+  }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--ink-faint);
+    margin-bottom: 4px;
+  }
+  .stat-row span:last-child { color: var(--ink-mid); }
+
+  /* EDITOR AREA */
+  .editor-wrap {
+    overflow-y: auto;
+    background: var(--bg);
+    padding: 40px 20px 80px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .page {
+    background: var(--page);
+    width: var(--page-w);
+    max-width: 100%;
+    min-height: 900px;
+    border: 1px solid var(--rule);
+    padding: 72px 60px 72px 100px;
+    position: relative;
+  }
+
+  /* SCREENPLAY EDITOR */
+  #screenplay {
+    width: 100%;
+    min-height: 700px;
+    font-family: 'Courier Prime', monospace;
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--ink);
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    caret-color: var(--ink);
+  }
+
+  /* FORMAT OVERLAY — shows active element type */
+  .format-bar {
+    position: sticky;
+    top: 0;
+    width: var(--page-w);
+    max-width: 100%;
+    background: var(--bg);
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    align-items: center;
+    gap: 0;
+    z-index: 5;
+    margin-bottom: 0;
+    padding: 0 4px;
+  }
+
+  .fmt-tab {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 8px 14px;
+    color: var(--ink-faint);
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s;
+    margin-bottom: -1px;
+  }
+  .fmt-tab:hover { color: var(--ink-mid); }
+  .fmt-tab.active { color: var(--ink); border-bottom-color: var(--ink); }
+
+  /* Page number */
+  .page-num {
+    position: absolute;
+    top: 32px;
+    right: 60px;
+    font-family: 'Courier Prime', monospace;
+    font-size: 12px;
+    color: var(--ink-faint);
+  }
+
+  /* Screenplay formatted elements via contenteditable approach */
+  .sc-editor {
+    width: 100%;
+    min-height: 700px;
+    font-family: 'Courier Prime', monospace;
+    font-size: 14px;
+    line-height: 1.75;
+    color: var(--ink);
+    outline: none;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+
+  /* Element type indicator */
+  .current-element {
+    font-family: 'DM Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding: 6px 20px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--bg);
+    width: var(--page-w);
+    max-width: 100%;
+  }
+
+  /* Modal */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.5);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--page);
+    border: 1px solid var(--rule);
+    padding: 32px;
+    width: 380px;
+    max-width: 90vw;
+  }
+  .modal h2 {
+    font-family: 'Bebas Neue', sans-serif;
+    font-size: 20px;
+    letter-spacing: 0.1em;
+    margin-bottom: 20px;
+  }
+  .modal-field {
+    margin-bottom: 16px;
+  }
+  .modal-field label {
+    display: block;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    margin-bottom: 6px;
+  }
+  .modal-field input, .modal-field textarea {
+    width: 100%;
+    border: 1px solid var(--rule);
+    background: var(--bg);
+    font-family: 'Courier Prime', monospace;
+    font-size: 13px;
+    color: var(--ink);
+    padding: 8px 10px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .modal-field input:focus, .modal-field textarea:focus { border-color: var(--ink); }
+  .modal-field textarea { min-height: 80px; resize: vertical; }
+  .modal-actions { display: flex; gap: 8px; margin-top: 24px; justify-content: flex-end; }
+
+  /* Keyboard hint */
+  .kb-hint {
+    display: flex;
+    gap: 16px;
+    padding: 10px 20px;
+    font-size: 10px;
+    color: var(--ink-faint);
+    letter-spacing: 0.04em;
+    border-top: 1px solid var(--rule);
+    flex-wrap: wrap;
+  }
+  .kb-hint span { display: flex; align-items: center; gap: 4px; }
+  kbd {
+    font-family: 'DM Mono', monospace;
+    font-size: 9px;
+    background: var(--rule);
+    padding: 1px 5px;
+    letter-spacing: 0;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    background: var(--ink);
+    color: var(--accent-inv);
+    font-family: 'DM Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    padding: 10px 18px;
+    z-index: 200;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: all 0.2s;
+    pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--rule); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="logo">Draft</div>
+    <div style="width:1px;height:20px;background:var(--rule);flex-shrink:0;"></div>
+    <input class="title-input" id="scriptTitle" type="text" placeholder="Untitled Screenplay" spellcheck="false" />
+    <div class="topbar-right">
+      <button class="btn" onclick="openInfo()">Info</button>
+      <button class="btn" onclick="downloadPDF()">Export PDF</button>
+      <button class="btn btn-primary" onclick="downloadDOCX()">Export Word</button>
+    </div>
+  </header>
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="sidebar-section">
+      <div class="sidebar-label">Elements</div>
+      <button class="element-btn" onclick="insertElement('scene')">Scene Heading <span class="shortcut">S</span></button>
+      <button class="element-btn" onclick="insertElement('action')">Action <span class="shortcut">A</span></button>
+      <button class="element-btn" onclick="insertElement('character')">Character <span class="shortcut">C</span></button>
+      <button class="element-btn" onclick="insertElement('dialogue')">Dialogue <span class="shortcut">D</span></button>
+      <button class="element-btn" onclick="insertElement('parenthetical')">Parenthetical <span class="shortcut">P</span></button>
+      <button class="element-btn" onclick="insertElement('transition')">Transition <span class="shortcut">T</span></button>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">Format</div>
+      <button class="element-btn" onclick="insertElement('page-break')">Page Break</button>
+      <button class="element-btn" onclick="insertElement('note')">Note (non-print)</button>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="sidebar-label">Tools</div>
+      <button class="element-btn" onclick="clearEditor()">Clear All</button>
+      <button class="element-btn" onclick="loadSample()">Load Sample</button>
+    </div>
+
+    <div class="stats" id="stats">
+      <div class="sidebar-label" style="margin-bottom:12px;">Statistics</div>
+      <div class="stat-row"><span>Words</span><span id="wc">0</span></div>
+      <div class="stat-row"><span>Pages</span><span id="pg">1</span></div>
+      <div class="stat-row"><span>Scenes</span><span id="sc">0</span></div>
+    </div>
+  </aside>
+
+  <!-- EDITOR -->
+  <main class="editor-wrap" id="editorWrap">
+    <div class="current-element" id="elementIndicator">Action — Tab to cycle element type</div>
+    <div class="page">
+      <div class="page-num">1.</div>
+      <div class="sc-editor" id="editor" contenteditable="true" spellcheck="true" data-element="action"></div>
+    </div>
+    <div class="kb-hint">
+      <span><kbd>Tab</kbd> Cycle element</span>
+      <span><kbd>Shift+Tab</kbd> Previous type</span>
+      <span><kbd>Enter</kbd> New line</span>
+      <span><kbd>Ctrl+S</kbd> Toggle shortcut insert</span>
+    </div>
+  </main>
+</div>
+
+<!-- INFO MODAL -->
+<div class="modal-overlay" id="infoModal">
+  <div class="modal">
+    <h2>Script Info</h2>
+    <div class="modal-field">
+      <label>Title</label>
+      <input type="text" id="infoTitle" placeholder="The Title" />
+    </div>
+    <div class="modal-field">
+      <label>Author</label>
+      <input type="text" id="infoAuthor" placeholder="Written by" />
+    </div>
+    <div class="modal-field">
+      <label>Contact / Notes</label>
+      <textarea id="infoNotes" placeholder="Optional notes, contact info..."></textarea>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeInfo()">Cancel</button>
+      <button class="btn btn-primary" onclick="saveInfo()">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const editor = document.getElementById('editor');
+const elementIndicator = document.getElementById('elementIndicator');
+
+const ELEMENTS = ['action', 'scene', 'character', 'dialogue', 'parenthetical', 'transition'];
+const ELEMENT_LABELS = {
+  scene: 'Scene Heading',
+  action: 'Action',
+  character: 'Character',
+  dialogue: 'Dialogue',
+  parenthetical: 'Parenthetical',
+  transition: 'Transition',
+  note: 'Note',
+  'page-break': 'Page Break'
+};
+
+// Formatting rules per element (Courier Prime 12pt equivalent)
+const ELEMENT_STYLES = {
+  scene:         { marginLeft: '0',   marginRight: '0',   textAlign: 'left',   fontWeight: 'bold',   textTransform: 'uppercase', marginBottom: '0' },
+  action:        { marginLeft: '0',   marginRight: '0',   textAlign: 'left',   fontWeight: 'normal', textTransform: 'none',      marginBottom: '0' },
+  character:     { marginLeft: '37%', marginRight: '0',   textAlign: 'left',   fontWeight: 'normal', textTransform: 'uppercase', marginBottom: '0' },
+  dialogue:      { marginLeft: '20%', marginRight: '15%', textAlign: 'left',   fontWeight: 'normal', textTransform: 'none',      marginBottom: '0' },
+  parenthetical: { marginLeft: '28%', marginRight: '20%', textAlign: 'left',   fontWeight: 'normal', textTransform: 'none',      marginBottom: '0' },
+  transition:    { marginLeft: '55%', marginRight: '0',   textAlign: 'right',  fontWeight: 'normal', textTransform: 'uppercase', marginBottom: '0' },
+  note:          { marginLeft: '0',   marginRight: '0',   textAlign: 'left',   fontWeight: 'normal', textTransform: 'none',      color: '#888',     fontStyle: 'italic' },
+  'page-break':  {}
+};
+
+let currentElement = 'action';
+let scriptMeta = { title: '', author: '', notes: '' };
+
+function setElement(type) {
+  currentElement = type;
+  editor.dataset.element = type;
+  const label = ELEMENT_LABELS[type] || type;
+  elementIndicator.textContent = label + ' — Tab to cycle element type';
+
+  const style = ELEMENT_STYLES[type] || {};
+  editor.style.marginLeft = style.marginLeft || '0';
+  editor.style.marginRight = style.marginRight || '0';
+  editor.style.textAlign = style.textAlign || 'left';
+  editor.style.fontWeight = style.fontWeight || 'normal';
+  editor.style.textTransform = style.textTransform || 'none';
+  editor.style.fontStyle = style.fontStyle || 'normal';
+  editor.style.color = style.color || '';
+}
+
+function cycleElement(dir = 1) {
+  const idx = ELEMENTS.indexOf(currentElement);
+  const next = (idx + dir + ELEMENTS.length) % ELEMENTS.length;
+  setElement(ELEMENTS[next]);
+}
+
+// Keyboard handling
+document.addEventListener('keydown', e => {
+  if (e.target !== editor && !e.target.closest('#editor')) {
+    if (e.key === 's' || e.key === 'S') { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); insertElement('scene'); } }
+    if (e.key === 'a' || e.key === 'A') { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); insertElement('action'); } }
+    if (e.key === 'c' || e.key === 'C') { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); insertElement('character'); } }
+    if (e.key === 'd' || e.key === 'D') { if (!e.ctrlKey && !e.metaKey) { e.preventDefault(); insertElement('dialogue'); } }
+  }
+
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    cycleElement(e.shiftKey ? -1 : 1);
+  }
+});
+
+// Stats update
+editor.addEventListener('input', updateStats);
+
+function updateStats() {
+  const text = editor.innerText || '';
+  const words = text.trim().split(/\s+/).filter(w => w.length > 0).length;
+  const pages = Math.max(1, Math.ceil(words / 200));
+  const scenes = (text.match(/INT\.|EXT\.|INT\/EXT\.|I\/E\./gi) || []).length;
+  document.getElementById('wc').textContent = words;
+  document.getElementById('pg').textContent = pages;
+  document.getElementById('sc').textContent = scenes;
+}
+
+// Insert element snippet
+function insertElement(type) {
+  const snippets = {
+    scene: '\n\nINT. LOCATION - DAY\n\n',
+    action: '\n\n',
+    character: '\n\nCHARACTER NAME\n',
+    dialogue: 'Dialogue goes here.\n\n',
+    parenthetical: '(beat)\n',
+    transition: '\n\nCUT TO:\n\n',
+    note: '\n/* NOTE: script note here */\n',
+    'page-break': '\n\n---PAGE BREAK---\n\n'
+  };
+  const snippet = snippets[type] || '\n';
+  insertAtCursor(snippet);
+  setElement(type === 'page-break' || type === 'note' ? 'action' : type);
+  editor.focus();
+}
+
+function insertAtCursor(text) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount) {
+    editor.focus();
+    const r = document.createRange();
+    r.selectNodeContents(editor);
+    r.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+  const range = sel.getRangeAt(0);
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+  updateStats();
+}
+
+// Info modal
+function openInfo() {
+  document.getElementById('infoTitle').value = scriptMeta.title || document.getElementById('scriptTitle').value;
+  document.getElementById('infoAuthor').value = scriptMeta.author;
+  document.getElementById('infoNotes').value = scriptMeta.notes;
+  document.getElementById('infoModal').classList.add('open');
+}
+function closeInfo() {
+  document.getElementById('infoModal').classList.remove('open');
+}
+function saveInfo() {
+  scriptMeta.title = document.getElementById('infoTitle').value;
+  scriptMeta.author = document.getElementById('infoAuthor').value;
+  scriptMeta.notes = document.getElementById('infoNotes').value;
+  if (scriptMeta.title) document.getElementById('scriptTitle').value = scriptMeta.title;
+  closeInfo();
+  showToast('Script info saved');
+}
+
+document.getElementById('infoModal').addEventListener('click', e => {
+  if (e.target === document.getElementById('infoModal')) closeInfo();
+});
+
+// Toast
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+// Get clean text
+function getScriptText() {
+  return editor.innerText || '';
+}
+
+function getTitle() {
+  return document.getElementById('scriptTitle').value || 'Untitled Screenplay';
+}
+
+// PDF Export
+function downloadPDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+  const text = getScriptText();
+  const title = getTitle();
+  const author = scriptMeta.author;
+
+  doc.setFont('Courier', 'normal');
+
+  // Title page
+  doc.setFontSize(18);
+  doc.setFont('Courier', 'bold');
+  doc.text(title.toUpperCase(), 306, 340, { align: 'center' });
+
+  if (author) {
+    doc.setFontSize(12);
+    doc.setFont('Courier', 'normal');
+    doc.text('Written by', 306, 375, { align: 'center' });
+    doc.text(author, 306, 395, { align: 'center' });
+  }
+
+  // Script pages
+  doc.addPage();
+  doc.setFont('Courier', 'normal');
+  doc.setFontSize(12);
+
+  const lines = doc.splitTextToSize(text, 468); // ~6.5 inches usable
+  const pageHeight = 792;
+  const topMargin = 72;
+  const bottomMargin = 72;
+  const lineHeight = 18;
+  let y = topMargin;
+  let pageNum = 1;
+
+  // Page number
+  doc.setFontSize(10);
+  doc.text(pageNum + '.', 540, 40);
+  doc.setFontSize(12);
+
+  for (let i = 0; i < lines.length; i++) {
+    if (y + lineHeight > pageHeight - bottomMargin) {
+      doc.addPage();
+      pageNum++;
+      doc.setFontSize(10);
+      doc.text(pageNum + '.', 540, 40);
+      doc.setFontSize(12);
+      y = topMargin;
+    }
+    doc.text(lines[i], 72, y);
+    y += lineHeight;
+  }
+
+  doc.save(title.replace(/\s+/g, '_') + '.pdf');
+  showToast('PDF exported');
+}
+
+// DOCX Export
+function downloadDOCX() {
+  if (!window.docx) { showToast('DOCX library not loaded'); return; }
+  const { Document, Packer, Paragraph, TextRun, PageBreak } = window.docx;
+  const text = getScriptText();
+  const title = getTitle();
+  const author = scriptMeta.author;
+  const lines = text.split('\n');
+
+  const children = [];
+
+  // Title
+  children.push(new Paragraph({
+    children: [new TextRun({ text: title.toUpperCase(), bold: true, font: 'Courier New', size: 28 })],
+    spacing: { before: 2000, after: 200 },
+    alignment: 'center'
+  }));
+
+  if (author) {
+    children.push(new Paragraph({
+      children: [new TextRun({ text: 'Written by', font: 'Courier New', size: 24 })],
+      alignment: 'center',
+      spacing: { after: 80 }
+    }));
+    children.push(new Paragraph({
+      children: [new TextRun({ text: author, font: 'Courier New', size: 24 })],
+      alignment: 'center',
+      spacing: { after: 0 }
+    }));
+  }
+
+  // Page break after title
+  children.push(new Paragraph({ children: [new PageBreak()] }));
+
+  // Parse lines and format
+  lines.forEach(line => {
+    const trimmed = line.trim();
+    let isScene = /^(INT\.|EXT\.|INT\/EXT\.|I\/E\.)/i.test(trimmed);
+    let isTransition = /^(CUT TO:|FADE IN:|FADE OUT:|DISSOLVE TO:|SMASH CUT:)/i.test(trimmed);
+    let isPageBreak = trimmed === '---PAGE BREAK---';
+    let isNote = trimmed.startsWith('/*') && trimmed.endsWith('*/');
+
+    if (isPageBreak) {
+      children.push(new Paragraph({ children: [new PageBreak()] }));
+      return;
+    }
+
+    let indent = 0;
+    let bold = false;
+    let allCaps = false;
+    let color = '000000';
+    let align = 'left';
+    let italic = false;
+
+    if (isScene) {
+      bold = true;
+      allCaps = true;
+    } else if (isTransition) {
+      indent = 5760;
+      align = 'right';
+      allCaps = true;
+    } else if (/^[A-Z][A-Z\s]+$/.test(trimmed) && trimmed.length < 40 && trimmed.length > 0 && !isScene) {
+      indent = 3240;
+    } else if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+      indent = 2520;
+    } else if (isNote) {
+      italic = true;
+      color = '888888';
+    }
+
+    const displayText = allCaps ? trimmed.toUpperCase() : trimmed;
+
+    children.push(new Paragraph({
+      children: [new TextRun({
+        text: displayText,
+        font: 'Courier New',
+        size: 24,
+        bold,
+        italic,
+        color
+      })],
+      indent: indent > 0 ? { left: indent } : undefined,
+      spacing: { before: 0, after: 0, line: 360 }
+    }));
+  });
+
+  const doc = new Document({
+    sections: [{
+      properties: {
+        page: {
+          margin: { top: 1080, right: 720, bottom: 1080, left: 1080 }
+        }
+      },
+      children
+    }]
+  });
+
+  Packer.toBlob(doc).then(blob => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = title.replace(/\s+/g, '_') + '.docx';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Word document exported');
+  });
+}
+
+// Load sample
+function loadSample() {
+  editor.innerText = `FADE IN:
+
+INT. DETECTIVE AGENCY - NIGHT
+
+Rain hammers the window. The office smells of coffee and regret.
+
+MARLOWE sits at his desk, tie loose, studying a photograph.
+
+MARLOWE
+Three days. She's been gone three days.
+
+He sets the photograph down. Reaches for the telephone.
+
+MARLOWE (CONT'D)
+(quietly)
+And nobody seems to care.
+
+The phone rings before he can pick it up. He stares at it.
+
+CUT TO:
+
+EXT. HARBOUR - NIGHT
+
+A figure stands at the edge of the dock. Fog swallows everything beyond ten feet.
+
+FADE OUT.`;
+  document.getElementById('scriptTitle').value = 'The Harbour';
+  scriptMeta.author = 'A. Writer';
+  updateStats();
+  setElement('action');
+  showToast('Sample script loaded');
+}
+
+function clearEditor() {
+  if (confirm('Clear all content? This cannot be undone.')) {
+    editor.innerText = '';
+    updateStats();
+    showToast('Editor cleared');
+  }
+}
+
+// Init
+editor.focus();
+setElement('action');
+updateStats();
+</script>
+</body>
+</html>
